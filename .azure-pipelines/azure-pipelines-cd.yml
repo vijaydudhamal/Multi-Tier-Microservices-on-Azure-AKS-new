@@ -1,0 +1,66 @@
+trigger: none
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  dockerId: '<your-dockerhub-username>'
+  aksCluster: 'aks-cluster'
+  resourceGroup: 'rg-devops'
+  namespace: 'default'
+  services: |
+    python-service
+    dotnet-service
+    java-service
+
+stages:
+- stage: Deploy
+  displayName: Deploy Services to AKS
+  jobs:
+  - job: DeployToAKS
+    displayName: Deploy to AKS via Helm
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    # 1️⃣ Fetch Docker credentials from Key Vault
+    - task: AzureKeyVault@2
+      displayName: "Get Docker Credentials from Key Vault"
+      inputs:
+        azureSubscription: '<Service-Connection-Name>'
+        KeyVaultName: '<your-keyvault-name>'
+        SecretsFilter: 'DOCKER-USERNAME,DOCKER-PASSWORD,DOCKER-EMAIL'
+        RunAsPreJob: true
+
+    # 2️⃣ Install Helm
+    - task: HelmInstaller@1
+      displayName: "Install Helm"
+      inputs:
+        helmVersionToInstall: 'latest'
+
+    # 3️⃣ Deploy all services via Helm
+    - task: AzureCLI@2
+      displayName: "Deploy Services to AKS"
+      inputs:
+        azureSubscription: '<Service-Connection-Name>'
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          # Configure kubectl context
+          az aks get-credentials --resource-group $(resourceGroup) --name $(aksCluster)
+
+          # Create Docker registry secret for pulling images
+          kubectl create secret docker-registry dockerhub-secret \
+            --docker-server=https://index.docker.io/v1/ \
+            --docker-username=$(DOCKER-USERNAME) \
+            --docker-password=$(DOCKER-PASSWORD) \
+            --docker-email=$(DOCKER-EMAIL) \
+            --namespace $(namespace) \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+          # Deploy each service via Helm
+          for svc in $(services); do
+            helm upgrade --install $svc ./helm/$svc \
+              --set image.repository=$(dockerId)/$svc \
+              --set image.tag=latest \
+              --namespace $(namespace)
+          done

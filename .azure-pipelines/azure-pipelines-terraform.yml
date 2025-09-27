@@ -1,0 +1,49 @@
+trigger:
+- main
+
+pool:
+  name: 'ubuntu-latest'
+  #vmImage: 'ubuntu-latest'
+
+variables:
+  # Terraform variables for Docker Hub credentials
+  TF_VAR_dockerhub_username: $(dockerhub_username)   # Set as secret in pipeline
+  TF_VAR_dockerhub_password: $(dockerhub_password)   # Set as secret in pipeline
+  TF_VAR_dockerhub_email: $(dockerhub_email)         # Set as secret in pipeline
+
+stages:
+- stage: Terraform
+  displayName: "Terraform Plan & Apply"
+  jobs:
+  - job: TerraformPlanApply
+    displayName: "Run Terraform Plan and Apply"
+    pool:
+      name: 'ubuntu-latest'
+      #vmImage: 'ubuntu-latest'
+    steps:
+    # 1️⃣ Checkout code
+    - checkout: self
+
+    # 2️⃣ Install Terraform (optional if not installed on agent)
+    - task: TerraformInstaller@1
+      displayName: 'Install Terraform'
+      inputs:
+        terraformVersion: 'latest'  # specify version needed
+
+    # 3️⃣ Initialize, plan, and apply Terraform
+    - task: AzureCLI@2
+      displayName: "Terraform Init, Plan & Apply"
+      inputs:
+        azureSubscription: 'azure-credo'
+        scriptType: bash
+        scriptLocation: inlineScript
+        inlineScript: |
+          cd terraform
+          echo "Initializing Terraform..."
+          terraform init -reconfigure -input=false
+
+          echo "Running Terraform plan..."
+          terraform plan -out=tfplan -input=false
+
+          echo "Applying Terraform plan..."
+          terraform apply -auto-approve tfplan

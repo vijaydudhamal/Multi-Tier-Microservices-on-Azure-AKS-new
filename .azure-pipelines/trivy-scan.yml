@@ -1,0 +1,91 @@
+trigger: none
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  dockerId: '<your-dockerhub-username>'
+  pythonImage: 'python-service'
+  dotnetImage: 'dotnet-service'
+  javaImage: 'java-service'
+
+stages:
+- stage: ImageScan
+  displayName: "Docker Image Vulnerability Scan"
+  jobs:
+
+  # =========================
+  # Job 1: Scan Python Image
+  # =========================
+  - job: ScanPython
+    displayName: "Scan Python Service Image"
+    steps:
+    - task: Trivy@0
+      inputs:
+        imageName: $(dockerId)/$(pythonImage):latest
+        format: 'table'
+        severity: 'CRITICAL,HIGH,MEDIUM'
+        ignoreUnfixed: true
+        exitCode: '1'
+        scanType: 'image'
+        additionalArguments: '--no-progress'
+      displayName: "Run Trivy Scan on Python Image"
+
+  # =========================
+  # Job 2: Scan .NET Image
+  # =========================
+  - job: ScanDotnet
+    displayName: "Scan .NET Service Image"
+    steps:
+    - task: Trivy@0
+      inputs:
+        imageName: $(dockerId)/$(dotnetImage):latest
+        format: 'table'
+        severity: 'CRITICAL,HIGH,MEDIUM'
+        ignoreUnfixed: true
+        exitCode: '1'
+        scanType: 'image'
+        additionalArguments: '--no-progress'
+      displayName: "Run Trivy Scan on .NET Image"
+
+  # =========================
+  # Job 3: Scan Java Image
+  # =========================
+  - job: ScanJava
+    displayName: "Scan Java Service Image"
+    steps:
+    - task: Trivy@0
+      name: JavaTrivyScan
+      inputs:
+        imageName: $(dockerId)/$(javaImage):latest
+        format: 'table'
+        severity: 'CRITICAL,HIGH,MEDIUM'
+        ignoreUnfixed: true
+        exitCode: '1'
+        scanType: 'image'
+        additionalArguments: '--no-progress'
+      displayName: "Run Trivy Scan on Java Image"
+
+    # Capture scan result (exit code)
+    - script: |
+        echo "##vso[task.setvariable variable=TRIVY_SCAN_RESULT;isOutput=true]$?"
+      name: SetScanResult
+
+    # Display scan result
+    - script: |
+        echo "Trivy Scan Result: $(TRIVY_SCAN_RESULT)"
+      displayName: "Display Scan Result"
+      condition: always()
+
+    # Fail build if vulnerabilities found
+    - script: |
+        if [ "$(TRIVY_SCAN_RESULT)" != "0" ]; then
+          echo "Vulnerabilities found. Failing the build."
+          exit 1
+        else
+          echo "No vulnerabilities found."
+        fi
+      displayName: "Fail Build on Vulnerabilities"
+      condition: always()
+      env:
+        TRIVY_SCAN_RESULT: $(TRIVY_SCAN_RESULT)

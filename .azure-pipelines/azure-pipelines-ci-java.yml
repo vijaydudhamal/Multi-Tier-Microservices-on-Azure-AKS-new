@@ -1,0 +1,121 @@
+trigger:
+- main
+
+variables:
+  imageName: java-service
+
+stages:
+
+# =========================
+# Stage 1: Build & Push
+# =========================
+- stage: Build
+  displayName: Build and Push Java Docker Image
+  jobs:
+  - job: BuildJava
+    displayName: Build Maven Project & Docker Image
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - checkout: self
+
+    # 1️⃣ Build Java project
+    - task: Maven@3
+      displayName: Build Java Project
+      inputs:
+        mavenPomFile: 'services/java-service/pom.xml'
+        goals: 'package'
+
+    # 2️⃣ Build & push Docker image
+    - task: Docker@2
+      displayName: Build & Push Docker Image
+      inputs:
+        command: buildAndPush
+        repository: $(dockerId)/$(imageName)
+        dockerfile: services/java-service/Dockerfile
+        containerRegistry: 'dockerhub-connection'
+        tags: latest
+
+    # 3️⃣ Set IMAGE_NAME for next stage
+    - script: |
+        echo "##vso[task.setvariable variable=IMAGE_NAME;isOutput=true]$(dockerId)/$(imageName):latest"
+      name: SetImageName
+
+# =========================
+# Stage 2: Test
+# =========================
+- stage: Test
+  displayName: Run Java Tests
+  dependsOn: Build
+  jobs:
+  - job: RunJavaTests
+    displayName: Run Maven Unit & Integration Tests
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - checkout: self
+
+    # Run unit tests
+    - script: |
+        docker run --rm $(IMAGE_NAME) mvn -f /app/pom.xml test
+      displayName: Run Unit Tests
+      env:
+        IMAGE_NAME: $[ dependencies.Build.outputs['BuildJava.SetImageName.IMAGE_NAME'] ]
+
+    # Run integration/verify tests
+    - script: |
+        docker run --rm $(IMAGE_NAME) mvn -f /app/pom.xml verify
+      displayName: Run Integration/Verify Tests
+      env:
+        IMAGE_NAME: $[ dependencies.Build.outputs['BuildJava.SetImageName.IMAGE_NAME'] ]
+
+# =========================
+# Stage 3: Trivy Vulnerability Scan
+# =========================
+- stage: Scan
+  displayName: Scan Docker Image for Vulnerabilities
+  dependsOn: Test
+  jobs:
+  - job: TrivyScan
+    displayName: "Scan Java Docker Image"
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    - checkout: self
+
+    # Run Trivy scan
+    - task: Trivy@0
+      name: JavaTrivyScan
+      inputs:
+        imageName: $[ dependencies.Build.outputs['BuildJava.SetImageName.IMAGE_NAME'] ]
+        format: 'table'
+        severity: 'CRITICAL,HIGH'
+        ignoreUnfixed: true
+        exitCode: '1'
+        scanType: 'image'
+        additionalArguments: '--no-progress'
+      displayName: "Run Trivy Scan"
+
+    # Capture scan result
+    - script: |
+        echo "##vso[task.setvariable variable=TRIVY_SCAN_RESULT;isOutput=true]$?"
+      name: SetScanResult
+
+    # Display scan result
+    - script: |
+        echo "Trivy Scan Result: $(TRIVY_SCAN_RESULT)"
+      displayName: "Display Scan Result"
+      condition: always()
+
+    # Fail build if vulnerabilities found
+    - script: |
+        if [ "$(TRIVY_SCAN_RESULT)" != "0" ]; then
+          echo "Vulnerabilities found. Failing the build."
+          exit 1
+        else
+          echo "No vulnerabilities found."
+        fi
+      displayName: "Fail Build on Vulnerabilities"
+      condition: always()
+      env:
+        TRIVY_SCAN_RESULT: $(TRIVY_SCAN_RESULT)

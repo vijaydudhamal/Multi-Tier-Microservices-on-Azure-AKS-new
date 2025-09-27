@@ -1,0 +1,12 @@
+name: python-service
+replicaCount: 3
+image:
+  repository: <your-dockerhub-username>/python-service
+  tag: latest
+  pullPolicy: IfNotPresent
+imagePullSecrets:
+  - name: dockerhub-secret
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 5000

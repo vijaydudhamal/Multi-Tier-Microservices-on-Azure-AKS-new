@@ -1,0 +1,66 @@
+trigger:
+- main
+
+variables:
+  - name: imageName
+    value: python-service
+
+stages:
+
+# =========================
+# Stage 1: Build & Push
+# =========================
+- stage: Build
+  displayName: Build and Push Python Docker Image
+  jobs:
+  - job: BuildAndPush
+    displayName: Build & Push Docker Image
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    # 1️⃣ Checkout code
+    - checkout: self
+
+    # 2️⃣ Build and push Docker image using service connection
+    - task: Docker@2
+      displayName: Build & Push Docker Image
+      inputs:
+        command: buildAndPush
+        repository: $(dockerId)/$(imageName)
+        dockerfile: services/python-service/Dockerfile
+        containerRegistry: 'dockerhub-connection'
+        tags: latest
+
+    # 3️⃣ Set IMAGE_NAME as output variable for next stage
+    - script: |
+        echo "##vso[task.setvariable variable=IMAGE_NAME;isOutput=true]$(dockerId)/$(imageName):latest"
+      name: SetImageName
+
+# =========================
+# Stage 2: Test
+# =========================
+- stage: Test
+  displayName: Run Python Tests
+  dependsOn: Build
+  jobs:
+  - job: RunTests
+    displayName: Run Pytest & Flake8
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+    # 1️⃣ Checkout code (optional if needed for tests)
+    - checkout: self
+
+    # 2️⃣ Run pytest inside Docker container
+    - script: |
+        docker run --rm $(IMAGE_NAME) pytest -v
+      displayName: Run Pytest
+      env:
+        IMAGE_NAME: $[ dependencies.Build.outputs['BuildAndPush.SetImageName.IMAGE_NAME'] ]
+
+    # 3️⃣ Run flake8 inside Docker container
+    - script: |
+        docker run --rm $(IMAGE_NAME) flake8 .
+      displayName: Run Flake8
+      env:
+        IMAGE_NAME: $[ dependencies.Build.outputs['BuildAndPush.SetImageName.IMAGE_NAME'] ]
